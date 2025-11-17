@@ -1,0 +1,4 @@
+"# Carpetas de dependencias que Git debe ignorar" 
+"node_modules/" 
+"ReportesPV/frontend/node_modules/" 
+"ReportesPV/frontendbackup/node_modules/" 
