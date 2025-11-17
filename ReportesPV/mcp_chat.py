@@ -39,12 +39,12 @@ except Exception:
 # Configuración (via env)
 # -----------------------------
 MCP_URL = os.environ.get("MCP_MONGODB_URL", "http://localhost:8080/tools")
-MONGO_URI = os.environ.get("MONGO_URI", "mongodb://admin:D4c0rpM851n8@173.212.202.227:27019/ssa?authSource=admin")
+MONGO_URI = os.environ.get("MONGO_URI")
 DB_NAME = os.environ.get("DB_NAME", "ssa")
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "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")
-if OPENAI_API_KEY:
-    os.environ["OPENAI_API_KEY"] = OPENAI_API_KEY
-
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini") 
+if not OPENAI_API_KEY:
+    print("WARNING: OPENAI_API_KEY not set in environment. LLM features will not work.")
 
 MEMORY_PATH = os.environ.get("MCP_CHAT_MEMORY", "memory.json")
 VERBOSE = os.environ.get("MCP_VERBOSE", "0") == "1"
@@ -52,23 +52,36 @@ VERBOSE = os.environ.get("MCP_VERBOSE", "0") == "1"
 # Email/Drive env (used when generating PDF)
 SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
 SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
-SMTP_USER = os.environ.get("SMTP_USER", "ignasoto96@gmail.com")
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "uzgg xgvy qibg zzfy")
-SERVICE_ACCOUNT_FILE = os.environ.get("SERVICE_ACCOUNT_FILE", "service-account.json")
-DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "1r3XovdkKAgKGu-DeYSUw9Hq04NI8gnVT")
-RECIPIENT_EMAIL = os.environ.get("RECIPIENT_EMAIL", "ignasoto96@gmail.com")
+SMTP_USER = os.environ.get("SMTP_USER")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD")
+SERVICE_ACCOUNT_FILE = os.environ.get("SERVICE_ACCOUNT_FILE")
+DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID")
+RECIPIENT_EMAIL = os.environ.get("RECIPIENT_EMAIL")
 OUTPUT_DIR = os.environ.get("REPORTS_DIR", "reports")
 
 # -----------------------------
 # Inicializar LLM si existe
 # -----------------------------
 llm = None
-if ChatOpenAI is not None and OPENAI_API_KEY:
+if ChatOpenAI is not None and OPENAI_API_KEY and MONGO_URI:
     try:
-        llm = ChatOpenAI(model_name="gpt-4o-mini", temperature=0)
+        # Usar la variable OPENAI_MODEL
+        llm = ChatOpenAI(model_name=OPENAI_MODEL, temperature=0)
     except Exception as e:
-        print("⚠️ Warning: No se pudo inicializar ChatOpenAI:", e)
+        print(f"⚠️ Warning: No se pudo inicializar ChatOpenAI ({OPENAI_MODEL}): {e}")
         llm = None
+
+mongo_client = None
+mongo_db = None
+if MONGO_URI:
+    try:
+        mongo_client = MongoClient(MONGO_URI)
+        # Intentar una operación simple para verificar la conexión
+        mongo_client.admin.command('ping') 
+        mongo_db = mongo_client[DB_NAME]
+    except Exception as e:
+        print(f"⚠️ Warning: No se pudo conectar a MongoDB en {MONGO_URI}. Las consultas directas fallarán: {e}")
+        mongo_client = None
 
 # -----------------------------
 # MCP tool specs (referencia)
@@ -402,8 +415,11 @@ Consulta: "{user_input}"
 # Ejecutar Mongo local (fallback)
 # -----------------------------
 def execute_mongo_query(query_json: Dict[str, Any]) -> Dict[str, Any]:
-    client = MongoClient(MONGO_URI)
-    db = client[DB_NAME]
+    if not mongo_db:
+         return {"error": "Conexión a MongoDB no disponible. Verifica MONGO_URI."}
+
+    db = mongo_db 
+    
     collection = query_json.get("collection", "answers")
     if collection not in ALLOWED_COLLECTIONS:
         collection = "answers"
@@ -592,9 +608,12 @@ def summarize_surveys(items: List[Dict[str, Any]]) -> str:
         score_distribution[bucket] = score_distribution.get(bucket, 0) + 1
     
     # Get customer data from customers collection for enhanced agent/municipality info
-    client = MongoClient(MONGO_URI)
-    db = client[DB_NAME]
-    customers_coll = db["customers"]
+    if not mongo_db:
+        # Si la conexión falló, saltar la mejora de datos de cliente
+        customer_data = {}
+    else:
+        db = mongo_db 
+        customers_coll = db["customers"]
     
     # Build customer name mapping for enhanced data
     customer_data = {}
